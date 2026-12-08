@@ -79,6 +79,8 @@ def fetch_open_meteo_weather():
 def fetch_historical_data(start_date="2018-01-01"):
     """Fetches daily historical discharge and rainfall for initial model training."""
     start = date.fromisoformat(start_date)
+    if start < date(1984, 1, 1):
+        raise ValueError("Historical GloFAS discharge data starts on 1984-01-01.")
     today = datetime.now(timezone.utc).date()
     flood_end = today - timedelta(days=1)
     rain_end = today - timedelta(days=5)

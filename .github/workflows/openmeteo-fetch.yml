@@ -10,13 +10,23 @@ on:
         required: false
         type: boolean
         default: false
+      backfill_historical_data:
+        description: Fetch historical daily discharge and rainfall
+        required: false
+        type: boolean
+        default: false
+      backfill_start_date:
+        description: First date to fetch (GloFAS data starts 1984-01-01)
+        required: false
+        type: string
+        default: "2018-01-01"
 
 permissions:
   contents: read
 
 jobs:
   fetch:
-    if: vars.OPENMETEO_AUTOFETCH_ENABLED == 'true' || inputs.recalculate_water_levels == true
+    if: vars.OPENMETEO_AUTOFETCH_ENABLED == 'true' || inputs.recalculate_water_levels == true || inputs.backfill_historical_data == true
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -32,10 +42,17 @@ jobs:
         run: python -m pip install -r requirements.txt
 
       - name: Fetch and save Open-Meteo data
-        if: ${{ inputs.recalculate_water_levels != true }}
+        if: ${{ inputs.recalculate_water_levels != true && inputs.backfill_historical_data != true }}
         run: python fetch_data.py
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+
+      - name: Backfill historical Open-Meteo data
+        if: ${{ inputs.backfill_historical_data == true }}
+        run: python fetch_data.py --backfill --start-date "$BACKFILL_START_DATE"
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          BACKFILL_START_DATE: ${{ inputs.backfill_start_date }}
 
       - name: Recalculate stored water-level estimates
         if: ${{ inputs.recalculate_water_levels == true }}
