@@ -209,7 +209,7 @@ def recalculate_existing_water_levels():
                         cur,
                         update_sql,
                         updates,
-                        template="(%s, %s, %s, %s, %s)",
+                        template="(%s::DOUBLE PRECISION, %s, %s, %s, %s)",
                     )
     finally:
         conn.close()
