@@ -39,7 +39,8 @@ def load_training_data() -> pd.DataFrame:
                    WHERE source_api = 'Open-Meteo Weather API'
                ) AS rainfall_mm
         FROM external_api_observations
-        WHERE location_name = %s
+        WHERE record_type = 'observation'
+          AND location_name = %s
           AND forecast_horizon_days = 0
           AND source_api IN ('Open-Meteo Flood (GloFAS)', 'Open-Meteo Weather API')
         GROUP BY observed_at::date

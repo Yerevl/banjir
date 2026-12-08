@@ -19,8 +19,7 @@ This document summarizes the live database architecture, spatial setup, automate
 | --- | --- | --- | --- |
 | **`admin_boundaries`** | Database (Completed) | `id`, `kode_wilayah`, `nama_desa`, `nama_kecamatan`, `nama_kabupaten`, `geom` (`MultiPolygon, 4326`) | Static administrative boundaries covering Tambelan Sampit, Benua Melayu Darat, and Siantan Hulu. |
 | **`flood_zones`** | Database (Completed) | `id`, `zone_name`, `risk_level`, `source_attribution`, `geom` (`MultiPolygon, 4326`) | Simulated flood inundation polygon along the Kapuas riverbank overlapping Tambelan Sampit and Benua Melayu Darat. |
-| **`external_api_observations`** | Database (Completed) | `id`, `source_api`, `location_name`, `observed_at` (`TIMESTAMPTZ`), `river_discharge_m3s`, `rainfall_mm`, `estimated_water_level_m`, `water_level_estimate_method`, `forecast_horizon_days`, `geom` (`Point, 4326`) | Cached Open-Meteo discharge/rainfall and calibrated water-level estimates. |
-| **`external_api_water_level_calibration_points`** | Database (Calibration) | `location_name`, `river_discharge_m3s`, `water_level_m` | Manually entered discharge/level pairs used to interpolate estimates for each station. |
+| **`external_api_observations`** | Database (Completed) | `id`, `record_type`, `source_api`, `location_name`, `observed_at`, `river_discharge_m3s`, `rainfall_mm`, `estimated_water_level_m`, `calibration_water_level_m`, `water_level_estimate_method`, `forecast_horizon_days`, `geom` | One table for Open-Meteo observations and manually entered calibration pairs; `record_type` distinguishes them. |
 | **`simulated_telemetry`** | IoT / Simulation Team | `msg_id` (UUID), `node_id`, `water_level_cm`, `battery_pct`, `local_alarm_triggered`, `data_label` (`'SIMULASI'`), `recorded_at` (`TIMESTAMPTZ`), `geom` (`Point, 4326`) | Stores simulated water-level sensor packets ingested via MQTT/gateway with UUID deduplication. |
 | **`ml_predictions`** | Machine Learning Team | `id`, `target_date` (`DATE`), `horizon_days` (`3`), `location_name`, `flood_probability`, `predicted_alert_level` (`'NORMAL'`, `'WASPADA'`, `'SIAGA'`), `model_version` | Stores 3-day ahead flood probability forecasts generated from historical river/rainfall data. |
 
@@ -35,9 +34,9 @@ All data ingestion, spatial verification, and backup scripts are organized local
 2. **Open-Meteo Weather API:** Fetches daily Pontianak rainfall (`precipitation_sum` in `mm`).
 
 
-* `fetch_data.py` uses an idempotent upsert, preserving historical rows while refreshing matching dates. Apply `migrations/001_api_upsert_and_ml_columns.sql`, then `migrations/004_water_level_calibration.sql`, in the Supabase SQL Editor before running it.
+* `fetch_data.py` uses an idempotent upsert, preserving historical rows while refreshing matching dates. Run `migrations/005_recreate_combined_observations.sql` in the Supabase SQL Editor to recreate the combined observations/calibration table. It also migrates calibration points from the old separate table if that table still exists.
 
-* **Estimated water level:** Open-Meteo does not return water level. The fetcher interpolates between manually entered points in `public.external_api_water_level_calibration_points` and stores the result in `external_api_observations.estimated_water_level_m`, marked with `water_level_estimate_method = 'piecewise_linear_calibration'`. Enter at least two measured discharge/level pairs per station using the exact `location_name` from `fetch_data.py`; discharge is in m³/s and level is in meters. Estimates are only produced inside the entered discharge range; missing calibration or out-of-range discharge leaves the estimate `NULL`. These are estimates based on modeled discharge, not observed water levels. After adding or changing calibration points, run **Fetch Open-Meteo data** from Actions with **Recalculate stored level estimates** checked to update historical rows.
+* **Estimated water level:** Open-Meteo does not return water level. Add one row per calibration pair directly in `external_api_observations`, setting `record_type` to `calibration`, `location_name`, `river_discharge_m3s`, and `calibration_water_level_m`. `source_api` defaults to `Manual water-level calibration`; leave `observed_at` and `geom` empty for calibration rows. Use at least two measured pairs per station, with discharge in m³/s and level in meters. The fetcher stores Open-Meteo rows as `record_type = 'observation'` and interpolates only within the calibration range; missing or out-of-range calibration leaves `estimated_water_level_m` `NULL`. These are estimates based on modeled discharge, not observed water levels. After adding or changing calibration rows, run **Fetch Open-Meteo data** from Actions with **Recalculate stored level estimates** checked.
 
 * **Automatic Open-Meteo ingestion:** `.github/workflows/openmeteo-fetch.yml` checks every five minutes and runs `python fetch_data.py` only when the repository Actions variable `OPENMETEO_AUTOFETCH_ENABLED` is set to `true`. Toggle it at **Settings → Secrets and variables → Actions → Variables** (`true` to enable, `false` to disable). Add the `DATABASE_URL` repository Actions secret for the Supabase connection. You can manually trigger the workflow from the Actions tab while enabled. GitHub may delay scheduled runs, so this is not an exact-timing guarantee. The workflow only fetches and stores data; it does not train the model.
 
@@ -77,7 +76,8 @@ JOIN flood_zones f ON ST_Intersects(a.geom, f.geom);
 SELECT location_name, river_discharge_m3s,
        ST_AsGeoJSON(ST_Buffer(geom::geography, 500)::geometry) AS warning_buffer_geojson
 FROM external_api_observations
-WHERE river_discharge_m3s IS NOT NULL
+WHERE record_type = 'observation'
+  AND river_discharge_m3s IS NOT NULL
 LIMIT 1;
 
 ```
@@ -89,7 +89,11 @@ LIMIT 1;
 SELECT DISTINCT a.nama_desa, a.nama_kecamatan,
        ROUND(ST_Distance(a.geom::geography, e.geom::geography)::numeric, 2) AS distance_meters
 FROM admin_boundaries a
-CROSS JOIN (SELECT geom FROM external_api_observations LIMIT 1) e
+CROSS JOIN (
+    SELECT geom FROM external_api_observations
+    WHERE record_type = 'observation' AND geom IS NOT NULL
+    LIMIT 1
+) e
 WHERE ST_DWithin(a.geom::geography, e.geom::geography, 2000)
 ORDER BY distance_meters ASC;
 

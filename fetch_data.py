@@ -126,8 +126,11 @@ def fetch_historical_data(start_date="2018-01-01"):
 def _load_calibration_points(cur):
     cur.execute(
         """
-        SELECT location_name, river_discharge_m3s, water_level_m
-        FROM public.external_api_water_level_calibration_points
+        SELECT location_name, river_discharge_m3s, calibration_water_level_m
+        FROM public.external_api_observations
+        WHERE record_type = 'calibration'
+          AND river_discharge_m3s IS NOT NULL
+          AND calibration_water_level_m IS NOT NULL
         ORDER BY location_name, river_discharge_m3s
         """
     )
@@ -164,7 +167,8 @@ def recalculate_existing_water_levels():
             estimated_water_level_m, water_level_estimate_method,
             source_api, location_name, observed_at
         )
-        WHERE observations.source_api = updates.source_api
+        WHERE observations.record_type = 'observation'
+          AND observations.source_api = updates.source_api
           AND observations.location_name = updates.location_name
           AND observations.observed_at = updates.observed_at;
     """
@@ -180,7 +184,8 @@ def recalculate_existing_water_levels():
                     SELECT source_api, location_name, observed_at,
                            river_discharge_m3s
                     FROM public.external_api_observations
-                    WHERE source_api = %s
+                    WHERE record_type = 'observation'
+                      AND source_api = %s
                       AND river_discharge_m3s IS NOT NULL
                     """,
                     (FLOOD_SOURCE_API,),
@@ -214,13 +219,15 @@ def save_to_supabase(records):
         raise RuntimeError("DATABASE_URL is not set in the environment or .env file.")
     conn = psycopg2.connect(DATABASE_URL)
     upsert_sql = """
-        INSERT INTO external_api_observations (
-            source_api, location_name, observed_at,
+        INSERT INTO public.external_api_observations (
+            record_type, source_api, location_name, observed_at,
             river_discharge_m3s, rainfall_mm, forecast_horizon_days,
             estimated_water_level_m, water_level_estimate_method, geom
         )
         VALUES %s
-        ON CONFLICT (source_api, location_name, observed_at) DO UPDATE SET
+        ON CONFLICT (source_api, location_name, observed_at)
+        WHERE record_type = 'observation'
+        DO UPDATE SET
             river_discharge_m3s = EXCLUDED.river_discharge_m3s,
             rainfall_mm = EXCLUDED.rainfall_mm,
             forecast_horizon_days = EXCLUDED.forecast_horizon_days,
@@ -245,6 +252,7 @@ def save_to_supabase(records):
                     estimated_count += estimate is not None
                     values.append(
                         (
+                            "observation",
                             record["source_api"],
                             record["location_name"],
                             record["observed_at"],
@@ -263,7 +271,7 @@ def save_to_supabase(records):
                         upsert_sql,
                         values,
                         template=(
-                            "(%s, %s, %s, %s, %s, %s, %s, %s, "
+                            "(%s, %s, %s, %s, %s, %s, %s, %s, %s, "
                             "ST_SetSRID(ST_MakePoint(%s, %s), 4326))"
                         ),
                     )

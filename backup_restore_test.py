@@ -52,24 +52,40 @@ def run_backup_and_restore():
     cur.execute("DROP TABLE IF EXISTS restore_verification_test;")
     cur.execute("""
         CREATE TABLE restore_verification_test (
-            id INT,
+            id BIGINT,
+            record_type TEXT,
             source_api VARCHAR(100),
             location_name VARCHAR(150),
             observed_at TIMESTAMPTZ,
             river_discharge_m3s DOUBLE PRECISION,
             rainfall_mm DOUBLE PRECISION,
+            forecast_horizon_days INTEGER,
+            estimated_water_level_m DOUBLE PRECISION,
+            water_level_estimate_method TEXT,
+            calibration_water_level_m DOUBLE PRECISION,
             geom GEOMETRY(Point, 4326)
         );
     """)
 
     for row in api_rows:
         cur.execute("""
-            INSERT INTO restore_verification_test
-            VALUES (%s, %s, %s, %s, %s, %s, ST_GeomFromText(%s, 4326));
+            INSERT INTO restore_verification_test (
+                id, record_type, source_api, location_name, observed_at,
+                river_discharge_m3s, rainfall_mm, forecast_horizon_days,
+                estimated_water_level_m, water_level_estimate_method,
+                calibration_water_level_m, geom
+            )
+            VALUES (
+                %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                ST_GeomFromText(%s, 4326)
+            );
         """, (
-            row["id"], row["source_api"], row["location_name"],
-            row["observed_at"], row["river_discharge_m3s"],
-            row["rainfall_mm"], row["geom_wkt"]
+            row["id"], row["record_type"], row["source_api"],
+            row["location_name"], row["observed_at"],
+            row["river_discharge_m3s"], row["rainfall_mm"],
+            row["forecast_horizon_days"], row["estimated_water_level_m"],
+            row["water_level_estimate_method"], row["calibration_water_level_m"],
+            row["geom_wkt"]
         ))
 
     cur.execute("SELECT COUNT(*) AS cnt FROM restore_verification_test;")
