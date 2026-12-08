@@ -28,4 +28,4 @@ jobs:
       - name: Fetch and save Open-Meteo data
         run: python fetch_data.py
         env:
-          DATABASE_URL: ${{ postgresql://postgres.xkcwunxmhycrtusxxcdr:5pAScnwNZVCwxTVK@aws-0-ap-south-1.pooler.supabase.com:5432/postgres }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
