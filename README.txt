@@ -36,7 +36,7 @@ All data ingestion, spatial verification, and backup scripts are organized local
 
 * `fetch_data.py` uses an idempotent upsert, preserving historical rows while refreshing matching dates. Apply `migrations/001_api_upsert_and_ml_columns.sql` once in the Supabase SQL Editor before running it.
 
-* **Automatic Open-Meteo ingestion:** `.github/workflows/openmeteo-fetch.yml` runs `python fetch_data.py` daily at 00:15 UTC (07:15 WIB) and can also be started manually from the repository's Actions tab. To enable it, push this project to GitHub and add a repository Actions secret named `DATABASE_URL` containing the Supabase connection URL. The workflow only fetches and stores data; it does not train the model.
+* **Automatic Open-Meteo ingestion:** `.github/workflows/openmeteo-fetch.yml` checks every five minutes and runs `python fetch_data.py` only when the repository Actions variable `OPENMETEO_AUTOFETCH_ENABLED` is set to `true`. Toggle it at **Settings → Secrets and variables → Actions → Variables** (`true` to enable, `false` to disable). Add the `DATABASE_URL` repository Actions secret for the Supabase connection. You can manually trigger the workflow from the Actions tab while enabled. GitHub may delay scheduled runs, so this is not an exact-timing guarantee. The workflow only fetches and stores data; it does not train the model.
 
 * `train_model.py` backfills daily GloFAS discharge and ERA5 rainfall from 2018, stores them in `external_api_observations`, and trains a Pontianak-specific 3-day high-discharge model with a time-ordered test split.
 

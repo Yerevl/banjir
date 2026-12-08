@@ -2,7 +2,7 @@ name: Fetch Open-Meteo data
 
 on:
   schedule:
-    - cron: "15 0 * * *"
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -10,6 +10,7 @@ permissions:
 
 jobs:
   fetch:
+    if: vars.OPENMETEO_AUTOFETCH_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
