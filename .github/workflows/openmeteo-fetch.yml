@@ -1,4 +1,4 @@
-name: Fetch Open-Meteo data
+name: Fetch Four Sintang Locations Open-Meteo Data
 
 on:
   schedule:

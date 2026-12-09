@@ -11,14 +11,27 @@ from water_level import estimate_water_level_m, normalize_calibration_points
 load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL")
-LAT = -0.026
-LON = 109.342
-LOCATION_NAME = "Sungai Kapuas - Pontianak"
+LOCATIONS = (
+    ("Sungai Kapuas - Sintang", 0.0667, 111.5),
+    ("Kapuas Kanan Hulu", 0.05550, 111.46083),
+    ("Nanga Sepauk", 0.06249, 111.18272),
+    ("Tanjung Perada", 0.04875, 111.29939),
+)
 FLOOD_SOURCE_API = "Open-Meteo Flood (GloFAS)"
 LEVEL_ESTIMATE_METHOD = "piecewise_linear_calibration"
 
 
-def _records_from_daily(data, source_api, value_key, value_field, today_utc):
+def _location_params():
+    return {
+        "latitude": ",".join(str(latitude) for _, latitude, _ in LOCATIONS),
+        "longitude": ",".join(str(longitude) for _, _, longitude in LOCATIONS),
+    }
+
+
+def _records_from_daily(
+    data, source_api, value_key, value_field, today_utc,
+    location_name, latitude, longitude
+):
     records = []
     for date_str, value in zip(data["time"], data[value_key]):
         if value is None:
@@ -26,7 +39,9 @@ def _records_from_daily(data, source_api, value_key, value_field, today_utc):
         obs_date = datetime.strptime(date_str, "%Y-%m-%d").date()
         records.append({
             "source_api": source_api,
-            "location_name": LOCATION_NAME,
+            "location_name": location_name,
+            "latitude": latitude,
+            "longitude": longitude,
             "observed_at": f"{date_str}T00:00:00+00:00",
             value_field: float(value),
             "river_discharge_m3s" if value_field == "rainfall_mm" else "rainfall_mm": None,
@@ -35,12 +50,31 @@ def _records_from_daily(data, source_api, value_key, value_field, today_utc):
     return records
 
 
+def _records_from_locations(
+    responses, source_api, value_key, value_field, today_utc
+):
+    if not isinstance(responses, list) or len(responses) != len(LOCATIONS):
+        raise ValueError(
+            f"Expected Open-Meteo data for {len(LOCATIONS)} locations."
+        )
+
+    records = []
+    for location, response in zip(LOCATIONS, responses):
+        location_name, latitude, longitude = location
+        records.extend(
+            _records_from_daily(
+                response["daily"], source_api, value_key, value_field,
+                today_utc, location_name, latitude, longitude
+            )
+        )
+    return records
+
+
 def fetch_open_meteo_flood():
-    """Fetches daily river discharge (past 2 days + 3-day forecast) from Open-Meteo GloFAS."""
+    """Fetches daily river discharge for all locations from Open-Meteo GloFAS."""
     url = "https://flood-api.open-meteo.com/v1/flood"
     params = {
-        "latitude": LAT,
-        "longitude": LON,
+        **_location_params(),
         "daily": "river_discharge",
         "past_days": 2,
         "forecast_days": 4,
@@ -48,19 +82,17 @@ def fetch_open_meteo_flood():
     }
     res = requests.get(url, params=params, timeout=15)
     res.raise_for_status()
-    data = res.json()["daily"]
     today_utc = datetime.now(timezone.utc).date()
-    return _records_from_daily(
-        data, "Open-Meteo Flood (GloFAS)", "river_discharge",
+    return _records_from_locations(
+        res.json(), FLOOD_SOURCE_API, "river_discharge",
         "river_discharge_m3s", today_utc
     )
 
 def fetch_open_meteo_weather():
-    """Fetches daily rainfall (past 2 days + 3-day forecast) from Open-Meteo Weather API."""
+    """Fetches daily rainfall for all locations from Open-Meteo Weather API."""
     url = "https://api.open-meteo.com/v1/forecast"
     params = {
-        "latitude": LAT,
-        "longitude": LON,
+        **_location_params(),
         "daily": "precipitation_sum",
         "past_days": 2,
         "forecast_days": 4,
@@ -68,10 +100,9 @@ def fetch_open_meteo_weather():
     }
     res = requests.get(url, params=params, timeout=15)
     res.raise_for_status()
-    data = res.json()["daily"]
     today_utc = datetime.now(timezone.utc).date()
-    return _records_from_daily(
-        data, "Open-Meteo Weather API", "precipitation_sum",
+    return _records_from_locations(
+        res.json(), "Open-Meteo Weather API", "precipitation_sum",
         "rainfall_mm", today_utc
     )
 
@@ -87,11 +118,11 @@ def fetch_historical_data(start_date="2018-01-01"):
     if start > rain_end:
         raise ValueError("Historical start date must be at least five days in the past.")
 
+    location_params = _location_params()
     flood_response = requests.get(
         "https://flood-api.open-meteo.com/v1/flood",
         params={
-            "latitude": LAT,
-            "longitude": LON,
+            **location_params,
             "daily": "river_discharge",
             "start_date": start.isoformat(),
             "end_date": flood_end.isoformat(),
@@ -103,8 +134,7 @@ def fetch_historical_data(start_date="2018-01-01"):
     rain_response = requests.get(
         "https://archive-api.open-meteo.com/v1/archive",
         params={
-            "latitude": LAT,
-            "longitude": LON,
+            **location_params,
             "daily": "precipitation_sum",
             "start_date": start.isoformat(),
             "end_date": rain_end.isoformat(),
@@ -114,12 +144,12 @@ def fetch_historical_data(start_date="2018-01-01"):
     )
     rain_response.raise_for_status()
     return (
-        _records_from_daily(
-            flood_response.json()["daily"], "Open-Meteo Flood (GloFAS)",
-            "river_discharge", "river_discharge_m3s", today
+        _records_from_locations(
+            flood_response.json(), FLOOD_SOURCE_API, "river_discharge",
+            "river_discharge_m3s", today
         )
-        + _records_from_daily(
-            rain_response.json()["daily"], "Open-Meteo Weather API",
+        + _records_from_locations(
+            rain_response.json(), "Open-Meteo Weather API",
             "precipitation_sum", "rainfall_mm", today
         )
     )
@@ -263,8 +293,8 @@ def save_to_supabase(records):
                             record["forecast_horizon_days"],
                             estimate,
                             estimate_method,
-                            LON,
-                            LAT
+                            record["longitude"],
+                            record["latitude"]
                         )
                     )
                 if values:
@@ -312,7 +342,7 @@ if __name__ == "__main__":
     if args.backfill:
         print(f"Backfilling historical data from {args.start_date}...")
         records.extend(fetch_historical_data(args.start_date))
-    print("Fetching recent river discharge & rainfall data for Pontianak...")
+    print("Fetching recent river discharge & rainfall data for all four Sintang locations...")
     flood_data = fetch_open_meteo_flood()
     weather_data = fetch_open_meteo_weather()
     records.extend(flood_data + weather_data)
